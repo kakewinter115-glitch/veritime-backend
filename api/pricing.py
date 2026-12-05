@@ -1,46 +1,19 @@
 
+from decimal import Decimal, ROUND_HALF_UP
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import (
-    BigInteger,
-    Boolean,
-    Integer,
-    String,
-    func,
-    select,
-)
-from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
-from api.database import Base, SessionLocal, get_db
+from api.database import get_db
+from api.market_models import MarketPrice
 from api.models import WatchRecord
 
 
 router = APIRouter(tags=["Price Analysis"])
 
 
-# 比較価格を保存するテーブル
-class PriceObservation(Base):
-    __tablename__ = "price_observations"
-
-    id: Mapped[int] = mapped_column(
-        Integer,
-        primary_key=True,
-        autoincrement=True,
-    )
-
-    brand: Mapped[str] = mapped_column(String(64))
-    reference: Mapped[str] = mapped_column(String(100))
-    price_yen: Mapped[int] = mapped_column(BigInteger)
-
-    # 今回は比較用の架空データ
-    is_demo: Mapped[bool] = mapped_column(
-        Boolean,
-        default=True,
-        nullable=False,
-    )
-
-
-# APIが返すデータの形式
 class PriceContext(BaseModel):
     watch_id: int
     reference: str
@@ -56,37 +29,6 @@ class PriceContext(BaseModel):
     message: str
 
 
-# 開発用の比較価格を3件登録
-def seed_demo_prices():
-    with SessionLocal() as db:
-        existing = db.scalar(
-            select(PriceObservation.id)
-            .where(
-                PriceObservation.brand == "ROLEX",
-                PriceObservation.reference == "126334",
-                PriceObservation.is_demo.is_(True),
-            )
-            .limit(1)
-        )
-
-        if existing is not None:
-            return
-
-        prices = [1320000, 1470000, 1620000]
-
-        for price in prices:
-            db.add(
-                PriceObservation(
-                    brand="ROLEX",
-                    reference="126334",
-                    price_yen=price,
-                    is_demo=True,
-                )
-            )
-
-        db.commit()
-
-
 @router.get(
     "/watches/{watch_id}/price-context",
     response_model=PriceContext,
@@ -95,6 +37,7 @@ def get_price_context(
     watch_id: int,
     db: Session = Depends(get_db),
 ):
+    # 1. 出品されている時計を取得
     watch = db.get(WatchRecord, watch_id)
 
     if watch is None:
@@ -103,18 +46,23 @@ def get_price_context(
             detail="時計が見つかりません",
         )
 
-    # 同一ブランド・同一型番の比較価格を検索
-    # 現段階では開発用の架空データのみを対象とする
+    # 2. 同一ブランド・型番・状態の価格データを検索
+    # 現段階では架空の販売提示価格だけを対象にする
+    conditions = [
+        MarketPrice.brand == watch.brand,
+        MarketPrice.reference == watch.reference,
+        MarketPrice.condition == watch.condition,
+        MarketPrice.price_type == "asking",
+        MarketPrice.is_demo.is_(True),
+    ]
+
+    # 3. MySQL上で価格を集計
     statement = select(
-        func.count(PriceObservation.id),
-        func.min(PriceObservation.price_yen),
-        func.max(PriceObservation.price_yen),
-        func.avg(PriceObservation.price_yen),
-    ).where(
-        PriceObservation.brand == watch.brand,
-        PriceObservation.reference == watch.reference,
-        PriceObservation.is_demo.is_(True),
-    )
+        func.count(MarketPrice.id),
+        func.min(MarketPrice.price_yen),
+        func.max(MarketPrice.price_yen),
+        func.avg(MarketPrice.price_yen),
+    ).where(*conditions)
 
     count, minimum, maximum, average = db.execute(
         statement
@@ -122,7 +70,7 @@ def get_price_context(
 
     count = int(count)
 
-    # 比較データが3件未満なら評価を表示しない
+    # 4. 比較データが足りない場合
     if count < 3:
         return PriceContext(
             watch_id=watch.id,
@@ -139,7 +87,15 @@ def get_price_context(
             message="比較データが不足しています",
         )
 
-    avg_yen = int(round(average))
+    # 5. 平均価格を円単位に丸める
+    avg_yen = int(
+        Decimal(str(average)).quantize(
+            Decimal("1"),
+            rounding=ROUND_HALF_UP,
+        )
+    )
+
+    # 6. 希望価格と平均価格の差を計算
     difference = watch.price_yen - avg_yen
 
     difference_percent = round(
@@ -147,6 +103,7 @@ def get_price_context(
         1,
     )
 
+    # 7. 結果をReactに返す
     return PriceContext(
         watch_id=watch.id,
         reference=watch.reference,
@@ -159,5 +116,8 @@ def get_price_context(
         difference_percent=difference_percent,
         sufficient_samples=True,
         is_demo=True,
-        message="開発用ダミーデータによる価格比較です",
+        message=(
+            "市場価格テーブルに登録された"
+            "開発用ダミーデータによる比較です。"
+        ),
     )
