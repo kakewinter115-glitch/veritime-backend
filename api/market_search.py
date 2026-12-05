@@ -6,9 +6,13 @@ from decimal import Decimal, ROUND_HALF_UP
 from statistics import median
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query
+
+from api.yahoo_throttle import yahoo_get
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+
+from api.local_rate_limit import limit_market_search
 
 router = APIRouter(
     prefix="/market",
@@ -113,6 +117,7 @@ class MarketSearchResult(BaseModel):
 @router.get(
     "/search",
     response_model=MarketSearchResult,
+    dependencies=[Depends(limit_market_search)],
 )
 def search_market(
     brand: str = Query(min_length=2, max_length=60),
@@ -129,7 +134,8 @@ def search_market(
 
     try:
         with httpx.Client(timeout=15.0) as client:
-            response = client.get(
+            response = yahoo_get(
+                client,
                 YAHOO_URL,
                 params={
                     "appid": client_id,

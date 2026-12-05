@@ -2,7 +2,7 @@ import json
 import os
 import re
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
@@ -12,6 +12,8 @@ from api.market_search import (
     search_market,
 )
 
+
+from api.local_rate_limit import limit_market_ai
 
 router = APIRouter(tags=["Market AI"])
 
@@ -31,6 +33,7 @@ class MarketAIResponse(BaseModel):
 @router.post(
     "/market/analyze",
     response_model=MarketAIResponse,
+    dependencies=[Depends(limit_market_ai)],
 )
 def analyze_market(request: MarketAIRequest):
 
