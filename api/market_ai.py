@@ -19,6 +19,7 @@ router = APIRouter(tags=["Market AI"])
 class MarketAIRequest(BaseModel):
     brand: str = Field(min_length=2, max_length=60)
     reference: str = Field(min_length=4, max_length=60)
+    keyword: str | None = Field(default=None, max_length=40)
 
 
 class MarketAIResponse(BaseModel):
@@ -38,6 +39,7 @@ def analyze_market(request: MarketAIRequest):
     market = search_market(
         brand=request.brand,
         reference=request.reference,
+        keyword=request.keyword,
     )
 
     if not market.sufficient_samples:
@@ -58,6 +60,7 @@ def analyze_market(request: MarketAIRequest):
     facts = {
         "brand": market.brand,
         "reference": market.reference,
+        "keyword": market.keyword,
         "sample_count": market.sample_count,
         "min_price_yen": market.min_price_yen,
         "max_price_yen": market.max_price_yen,

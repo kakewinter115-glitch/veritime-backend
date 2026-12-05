@@ -38,7 +38,7 @@ EXCLUDED_WORDS = [
     "空箱", "箱のみ", "ケースのみ",
     "パーツ", "互換", "レプリカ",
     "オマージュ", "保護フィルム",
-    "買取", "ジャンク",
+    "買取", "ジャンク", "未使用", "新古品", "未開封",
 ]
 
 
@@ -98,6 +98,7 @@ class MarketListing(BaseModel):
 class MarketSearchResult(BaseModel):
     brand: str
     reference: str
+    keyword: str | None
     collected_at: str
     sample_count: int
     sufficient_samples: bool
@@ -116,6 +117,7 @@ class MarketSearchResult(BaseModel):
 def search_market(
     brand: str = Query(min_length=2, max_length=60),
     reference: str = Query(min_length=4, max_length=60),
+    keyword: str | None = Query(default=None, max_length=40),
 ):
     client_id = os.getenv("YAHOO_CLIENT_ID")
 
@@ -156,6 +158,9 @@ def search_market(
         if not matches_watch(
             title, brand, reference
         ):
+            continue
+
+        if keyword and normalize(keyword) not in normalize(title):
             continue
 
         if not url.startswith("https://"):
@@ -223,6 +228,7 @@ def search_market(
     return MarketSearchResult(
         brand=brand,
         reference=reference,
+        keyword=keyword,
         collected_at=datetime.now(
             timezone.utc
         ).isoformat(),
