@@ -45,6 +45,12 @@ class WatchRecord(Base):
         default="未審査",
     )
 
+    seller_uid: Mapped[str | None] = mapped_column(
+        String(128),
+        nullable=True,
+        index=True,
+    )
+
     is_demo: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

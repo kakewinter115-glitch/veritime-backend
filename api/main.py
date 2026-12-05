@@ -13,6 +13,7 @@ from api.ai_explanation import router as ai_router
 from api.market_search import router as market_search_router
 from api.market_ai import router as market_ai_router
 from api.pricing import router as pricing_router
+from api.firebase_auth import require_firebase_user
 
 
 class WatchCreate(BaseModel):
@@ -26,6 +27,30 @@ class WatchCreate(BaseModel):
     reference: str = Field(min_length=1, max_length=100)
     price_yen: int = Field(gt=0)
     condition: str = Field(min_length=1, max_length=64)
+
+
+
+class WatchUpdate(BaseModel):
+    model_config = ConfigDict(
+        str_strip_whitespace=True,
+        extra="forbid",
+    )
+
+    brand: str | None = Field(
+        default=None, min_length=1, max_length=64
+    )
+    model: str | None = Field(
+        default=None, min_length=1, max_length=128
+    )
+    reference: str | None = Field(
+        default=None, min_length=1, max_length=100
+    )
+    price_yen: int | None = Field(
+        default=None, gt=0
+    )
+    condition: str | None = Field(
+        default=None, min_length=1, max_length=64
+    )
 
 
 class WatchResponse(WatchCreate):
@@ -121,6 +146,21 @@ def get_watches(
 
 
 @app.get(
+    "/watches/mine",
+    response_model=list[WatchResponse],
+)
+def get_my_watches(
+    firebase_uid: str = Depends(require_firebase_user),
+    db: Session = Depends(get_db),
+):
+    return db.scalars(
+        select(WatchRecord)
+        .where(WatchRecord.seller_uid == firebase_uid)
+        .order_by(WatchRecord.id.desc())
+    ).all()
+
+
+@app.get(
     "/watches/{watch_id}",
     response_model=WatchResponse,
 )
@@ -146,10 +186,12 @@ def get_watch(
 )
 def create_watch(
     data: WatchCreate,
+    _firebase_uid: str = Depends(require_firebase_user),
     db: Session = Depends(get_db),
 ):
     watch = WatchRecord(
         **data.model_dump(),
+        seller_uid=_firebase_uid,
         verification_status="未審査",
         is_demo=False,
     )
@@ -159,6 +201,67 @@ def create_watch(
     db.refresh(watch)
 
     return watch
+
+
+
+@app.patch(
+    "/watches/{watch_id}",
+    response_model=WatchResponse,
+)
+def update_watch(
+    watch_id: int,
+    data: WatchUpdate,
+    firebase_uid: str = Depends(require_firebase_user),
+    db: Session = Depends(get_db),
+):
+    watch = db.get(WatchRecord, watch_id)
+
+    if watch is None or watch.seller_uid != firebase_uid:
+        raise HTTPException(
+            status_code=404,
+            detail="編集できる出品が見つかりません",
+        )
+
+    updates = data.model_dump(exclude_unset=True)
+
+    if not updates or any(
+        value is None for value in updates.values()
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="有効な変更内容を指定してください",
+        )
+
+    for field, value in updates.items():
+        setattr(watch, field, value)
+
+    # 編集後は改めて審査する
+    watch.verification_status = "未審査"
+
+    db.commit()
+    db.refresh(watch)
+
+    return watch
+
+
+@app.delete("/watches/{watch_id}")
+def delete_watch(
+    watch_id: int,
+    firebase_uid: str = Depends(require_firebase_user),
+    db: Session = Depends(get_db),
+):
+    watch = db.get(WatchRecord, watch_id)
+
+    if watch is None or watch.seller_uid != firebase_uid:
+        raise HTTPException(
+            status_code=404,
+            detail="削除できる出品が見つかりません",
+        )
+
+    db.delete(watch)
+    db.commit()
+
+    return {"message": "出品を削除しました"}
 
 
 app.include_router(pricing_router)

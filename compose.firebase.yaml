@@ -1,0 +1,7 @@
+services:
+  api:
+    environment:
+      FIREBASE_PROJECT_ID: veritime-61aad
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase-admin.json
+    volumes:
+      - ./secrets/firebase-admin.json:/run/secrets/firebase-admin.json:ro
