@@ -1,14 +1,93 @@
 
-from fastapi import FastAPI, HTTPException
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from api.database import Base, SessionLocal, engine, get_db
+from api.models import WatchRecord
+from api.pricing import router as pricing_router, seed_demo_prices
+
+
+class WatchCreate(BaseModel):
+    model_config = ConfigDict(
+        str_strip_whitespace=True,
+        extra="forbid",
+    )
+
+    brand: str = Field(min_length=1, max_length=64)
+    model: str = Field(min_length=1, max_length=128)
+    reference: str = Field(min_length=1, max_length=100)
+    price_yen: int = Field(gt=0)
+    condition: str = Field(min_length=1, max_length=64)
+
+
+class WatchResponse(WatchCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    verification_status: str
+    is_demo: bool
+
+
+def seed_demo_watches():
+    with SessionLocal() as db:
+        existing = db.scalar(
+            select(WatchRecord.id).limit(1)
+        )
+
+        if existing is not None:
+            return
+
+        db.add_all([
+            WatchRecord(
+                brand="ROLEX",
+                model="Submariner Date",
+                reference="126610LN",
+                price_yen=1800000,
+                condition="中古・良好",
+                verification_status="審査済み",
+                is_demo=True,
+            ),
+            WatchRecord(
+                brand="OMEGA",
+                model="Speedmaster Moonwatch",
+                reference="310.30.42.50.01.001",
+                price_yen=850000,
+                condition="中古・美品",
+                verification_status="審査中",
+                is_demo=True,
+            ),
+            WatchRecord(
+                brand="CARTIER",
+                model="Santos de Cartier",
+                reference="WSSA0018",
+                price_yen=900000,
+                condition="中古・良好",
+                verification_status="未審査",
+                is_demo=True,
+            ),
+        ])
+        db.commit()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    seed_demo_watches()
+    seed_demo_prices()
+    yield
+
 
 app = FastAPI(
     title="VERITIME API",
-    version="0.2.0"
+    version="0.3.0",
+    lifespan=lifespan,
 )
 
-# CORS設定
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -22,69 +101,62 @@ app.add_middleware(
 )
 
 
-# 時計のデータモデル
-class Watch(BaseModel):
-    id: int
-    brand: str
-    model: str
-    reference: str
-    price_yen: int
-    condition: str
-    verification_status: str
-
-
-# 動作確認用の仮データ
-watches = [
-    Watch(
-        id=1,
-        brand="ROLEX",
-        model="Submariner Date",
-        reference="126610LN",
-        price_yen=1800000,
-        condition="中古・良好",
-        verification_status="審査済み"
-    ),
-    Watch(
-        id=2,
-        brand="OMEGA",
-        model="Speedmaster Moonwatch",
-        reference="310.30.42.50.01.001",
-        price_yen=850000,
-        condition="中古・美品",
-        verification_status="審査中"
-    ),
-    Watch(
-        id=3,
-        brand="CARTIER",
-        model="Santos de Cartier",
-        reference="WSSA0018",
-        price_yen=900000,
-        condition="中古・良好",
-        verification_status="未審査"
-    )
-]
-
-
-# 接続確認用API
 @app.get("/hello")
 def hello():
     return {"message": "Hello from VERITIME!"}
 
 
-# 商品一覧取得API
-@app.get("/watches", response_model=list[Watch])
-def get_watches():
-    return watches
+@app.get(
+    "/watches",
+    response_model=list[WatchResponse],
+)
+def get_watches(
+    db: Session = Depends(get_db),
+):
+    return db.scalars(
+        select(WatchRecord).order_by(WatchRecord.id)
+    ).all()
 
 
-# 商品詳細取得API
-@app.get("/watches/{watch_id}", response_model=Watch)
-def get_watch(watch_id: int):
-    for watch in watches:
-        if watch.id == watch_id:
-            return watch
+@app.get(
+    "/watches/{watch_id}",
+    response_model=WatchResponse,
+)
+def get_watch(
+    watch_id: int,
+    db: Session = Depends(get_db),
+):
+    watch = db.get(WatchRecord, watch_id)
 
-    raise HTTPException(
-        status_code=404,
-        detail="時計が見つかりません"
+    if watch is None:
+        raise HTTPException(
+            status_code=404,
+            detail="時計が見つかりません",
+        )
+
+    return watch
+
+
+@app.post(
+    "/watches",
+    response_model=WatchResponse,
+    status_code=201,
+)
+def create_watch(
+    data: WatchCreate,
+    db: Session = Depends(get_db),
+):
+    watch = WatchRecord(
+        **data.model_dump(),
+        verification_status="未審査",
+        is_demo=False,
     )
+
+    db.add(watch)
+    db.commit()
+    db.refresh(watch)
+
+    return watch
+
+
+app.include_router(pricing_router)

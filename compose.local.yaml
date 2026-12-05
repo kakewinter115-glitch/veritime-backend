@@ -1,0 +1,22 @@
+
+services:
+  api:
+    build: .
+    command:
+      - uvicorn
+      - api.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+
+    environment:
+      DATABASE_URL: "mysql+pymysql://veritime:${MYSQL_PASSWORD}@db:3306/veritime?charset=utf8mb4"
+
+    ports:
+      - "127.0.0.1:8001:8000"
+
+    depends_on:
+      db:
+        condition: service_healthy
+
