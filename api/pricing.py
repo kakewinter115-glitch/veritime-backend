@@ -1,4 +1,4 @@
-
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -13,6 +13,8 @@ from api.models import WatchRecord
 
 router = APIRouter(tags=["Price Analysis"])
 
+MIN_SAMPLES = 3
+
 
 class PriceContext(BaseModel):
     watch_id: int
@@ -26,7 +28,11 @@ class PriceContext(BaseModel):
     difference_percent: float | None
     sufficient_samples: bool
     is_demo: bool
+    comparison_scope: str
     message: str
+    price_type: str
+    source_names: list[str]
+    latest_observed_on: date | None
 
 
 @router.get(
@@ -37,7 +43,6 @@ def get_price_context(
     watch_id: int,
     db: Session = Depends(get_db),
 ):
-    # 1. 出品されている時計を取得
     watch = db.get(WatchRecord, watch_id)
 
     if watch is None:
@@ -46,32 +51,63 @@ def get_price_context(
             detail="時計が見つかりません",
         )
 
-    # 2. 同一ブランド・型番・状態の価格データを検索
-    # 現段階では架空の販売提示価格だけを対象にする
-    conditions = [
-        MarketPrice.brand == watch.brand,
-        MarketPrice.reference == watch.reference,
-        MarketPrice.condition == watch.condition,
-        MarketPrice.price_type == "asking",
-        MarketPrice.is_demo.is_(True),
-    ]
+    # 実データを優先し、なければデモデータを参照
+    # 2種類のデータは絶対に混ぜない
+    for demo_flag in (False, True):
+        conditions = [
+            MarketPrice.brand == watch.brand,
+            MarketPrice.reference == watch.reference,
+            MarketPrice.price_type == "asking",
+            MarketPrice.is_demo.is_(demo_flag),
+        ]
 
-    # 3. MySQL上で価格を集計
-    statement = select(
-        func.count(MarketPrice.id),
-        func.min(MarketPrice.price_yen),
-        func.max(MarketPrice.price_yen),
-        func.avg(MarketPrice.price_yen),
-    ).where(*conditions)
+        if not demo_flag and watch.condition.startswith("中古"):
+            conditions.append(
+                MarketPrice.condition.like("中古%")
+            )
+            comparison_scope = (
+                "同一型番の中古品全般"
+                "（状態・文字盤・付属品に違いがある可能性）"
+            )
+        else:
+            conditions.append(
+                MarketPrice.condition == watch.condition
+            )
+            comparison_scope = "同一型番・状態表記一致"
 
-    count, minimum, maximum, average = db.execute(
-        statement
-    ).one()
+        statement = select(
+            func.count(MarketPrice.id),
+            func.min(MarketPrice.price_yen),
+            func.max(MarketPrice.price_yen),
+            func.avg(MarketPrice.price_yen),
+            func.max(MarketPrice.observed_on),
+        ).where(*conditions)
 
-    count = int(count)
+        (
+            count,
+            minimum,
+            maximum,
+            average,
+            latest_date,
+        ) = db.execute(statement).one()
 
-    # 4. 比較データが足りない場合
-    if count < 3:
+        count = int(count)
+
+        if count > 0:
+            break
+
+    source_names = list(
+        db.scalars(
+            select(MarketPrice.source_name)
+            .where(*conditions)
+            .distinct()
+            .order_by(MarketPrice.source_name)
+        ).all()
+    )
+
+    # 実データが1〜2件の場合でも、
+    # ダミーデータに切り替えて平均を作らない
+    if count < MIN_SAMPLES:
         return PriceContext(
             watch_id=watch.id,
             reference=watch.reference,
@@ -83,11 +119,17 @@ def get_price_context(
             difference_yen=None,
             difference_percent=None,
             sufficient_samples=False,
-            is_demo=True,
-            message="比較データが不足しています",
+            is_demo=demo_flag,
+            comparison_scope=comparison_scope,
+            message=(
+                f"比較データが不足しています。"
+                f"現在{count}件、最低{MIN_SAMPLES}件必要です。"
+            ),
+            price_type="asking",
+            source_names=source_names,
+            latest_observed_on=latest_date,
         )
 
-    # 5. 平均価格を円単位に丸める
     avg_yen = int(
         Decimal(str(average)).quantize(
             Decimal("1"),
@@ -95,15 +137,23 @@ def get_price_context(
         )
     )
 
-    # 6. 希望価格と平均価格の差を計算
     difference = watch.price_yen - avg_yen
-
     difference_percent = round(
         difference / avg_yen * 100,
         1,
     )
 
-    # 7. 結果をReactに返す
+    if demo_flag:
+        message = (
+            "開発用の架空の販売提示価格による比較です。"
+            "実際の市場相場ではありません。"
+        )
+    else:
+        message = (
+            "登録済みの実際の販売提示価格による参考比較です。"
+            "成約価格や市場全体の相場を保証するものではありません。"
+        )
+
     return PriceContext(
         watch_id=watch.id,
         reference=watch.reference,
@@ -115,9 +165,10 @@ def get_price_context(
         difference_yen=difference,
         difference_percent=difference_percent,
         sufficient_samples=True,
-        is_demo=True,
-        message=(
-            "市場価格テーブルに登録された"
-            "開発用ダミーデータによる比較です。"
-        ),
+        is_demo=demo_flag,
+        comparison_scope=comparison_scope,
+        message=message,
+        price_type="asking",
+        source_names=source_names,
+        latest_observed_on=latest_date,
     )
