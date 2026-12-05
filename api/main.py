@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 
 from api.database import Base, SessionLocal, engine, get_db
 from api.models import WatchRecord
-from api.pricing import router as pricing_router, seed_demo_prices
+from api.ai_explanation import router as ai_router
+from api.pricing import router as pricing_router
 
 
 class WatchCreate(BaseModel):
@@ -78,7 +79,6 @@ def seed_demo_watches():
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     seed_demo_watches()
-    seed_demo_prices()
     yield
 
 
@@ -160,3 +160,4 @@ def create_watch(
 
 
 app.include_router(pricing_router)
+app.include_router(ai_router)

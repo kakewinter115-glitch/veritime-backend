@@ -11,6 +11,7 @@ services:
       - "8000"
 
     environment:
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
       DATABASE_URL: "mysql+pymysql://veritime:${MYSQL_PASSWORD}@db:3306/veritime?charset=utf8mb4"
 
     ports:
