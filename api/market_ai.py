@@ -3,7 +3,12 @@ import os
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
+import logging
+import random
+import time
+
 from google import genai
+from google.genai import errors
 from google.genai import types
 from pydantic import BaseModel, Field
 
@@ -28,6 +33,34 @@ class MarketAIResponse(BaseModel):
     market: MarketSearchResult
     model: str
     explanation: str
+
+
+
+def generate_with_retry(client, **kwargs):
+    logger = logging.getLogger("uvicorn.error")
+
+    for attempt in range(3):
+        try:
+            return client.models.generate_content(**kwargs)
+
+        except errors.ServerError as exc:
+            code = str(getattr(exc, "code", ""))
+
+            # 503以外のサーバーエラーは再試行しない
+            if code != "503" or attempt == 2:
+                raise
+
+            delay = (2 ** attempt) + random.uniform(0, 0.5)
+
+            logger.warning(
+                "Gemini temporarily unavailable (503). "
+                "Retry %d of 2",
+                attempt + 1,
+            )
+
+            time.sleep(delay)
+
+    raise RuntimeError("Gemini retry exhausted")
 
 
 @router.post(
@@ -99,7 +132,7 @@ def analyze_market(request: MarketAIRequest):
     # 3. Geminiで説明文を生成
     try:
         with genai.Client(api_key=api_key) as client:
-            response = client.models.generate_content(
+            response = generate_with_retry(client,
                 model=model_name,
                 contents=json.dumps(
                     facts,
@@ -124,7 +157,15 @@ def analyze_market(request: MarketAIRequest):
         if len(explanation) < 40:
             raise ValueError("AI response is too short")
 
-    except Exception:
+    except Exception as exc:
+        import logging
+
+        logging.getLogger("uvicorn.error").error(
+            "Gemini market analysis failed: type=%s code=%s",
+            type(exc).__name__,
+            getattr(exc, "code", "unknown"),
+        )
+
         raise HTTPException(
             status_code=502,
             detail="AI市場分析に失敗しました",
