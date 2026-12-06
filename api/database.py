@@ -2,12 +2,25 @@
 import os
 
 from sqlalchemy import create_engine
+from sqlalchemy.engine import URL
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 if not DATABASE_URL:
-    raise RuntimeError("DATABASE_URL is not configured")
+    required = ("DB_USER", "DB_PASSWORD", "DB_NAME", "INSTANCE_CONNECTION_NAME")
+    missing = [name for name in required if not os.getenv(name)]
+
+    if missing:
+        raise RuntimeError(f"Missing DB settings: {', '.join(missing)}")
+
+    DATABASE_URL = URL.create(
+        "mysql+pymysql",
+        username=os.environ["DB_USER"],
+        password=os.environ["DB_PASSWORD"],
+        database=os.environ["DB_NAME"],
+        query={"unix_socket": "/cloudsql/" + os.environ["INSTANCE_CONNECTION_NAME"]},
+    )
 
 engine = create_engine(
     DATABASE_URL,
