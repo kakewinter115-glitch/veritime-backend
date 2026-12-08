@@ -1,5 +1,5 @@
 
-from sqlalchemy import BigInteger, Boolean, Integer, String
+from sqlalchemy import BigInteger, Boolean, Integer, String, Float
 from sqlalchemy.orm import Mapped, mapped_column
 
 from api.database import Base
@@ -38,6 +38,14 @@ class WatchRecord(Base):
         String(64),
         nullable=False,
     )
+
+    dial: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    case_material: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    case_size_mm: Mapped[float | None] = mapped_column(Float, nullable=True)
+    strap_material: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    movement: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    accessories: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    production_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     verification_status: Mapped[str] = mapped_column(
         String(32),

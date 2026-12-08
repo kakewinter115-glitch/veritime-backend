@@ -17,6 +17,7 @@ from api.market_history import router as market_history_router
 from api.market_ai import router as market_ai_router
 from api.pricing import router as pricing_router
 from api.watch_similarity import router as watch_similarity_router
+from api.watch_recommendations import router as recommendations_router
 from api.firebase_auth import require_firebase_user
 
 
@@ -35,6 +36,14 @@ class WatchCreate(BaseModel):
     reference: str = Field(min_length=1, max_length=100)
     price_yen: int = Field(gt=0)
     condition: str = Field(min_length=1, max_length=64)
+
+    dial: str | None = Field(default=None, min_length=1, max_length=32)
+    case_material: str | None = Field(default=None, min_length=1, max_length=64)
+    case_size_mm: float | None = Field(default=None, gt=0, le=100)
+    strap_material: str | None = Field(default=None, min_length=1, max_length=64)
+    movement: str | None = Field(default=None, min_length=1, max_length=64)
+    accessories: str | None = Field(default=None, min_length=1, max_length=64)
+    production_year: int | None = Field(default=None, ge=1800, le=2100)
 
 
 class WatchUpdate(BaseModel):
@@ -58,6 +67,14 @@ class WatchUpdate(BaseModel):
     condition: str | None = Field(
         default=None, min_length=1, max_length=64
     )
+
+    dial: str | None = Field(default=None, min_length=1, max_length=32)
+    case_material: str | None = Field(default=None, min_length=1, max_length=64)
+    case_size_mm: float | None = Field(default=None, gt=0, le=100)
+    strap_material: str | None = Field(default=None, min_length=1, max_length=64)
+    movement: str | None = Field(default=None, min_length=1, max_length=64)
+    accessories: str | None = Field(default=None, min_length=1, max_length=64)
+    production_year: int | None = Field(default=None, ge=1800, le=2100)
 
 
 class WatchResponse(WatchCreate):
@@ -147,6 +164,7 @@ app.include_router(market_search_router)
 app.include_router(market_ai_router)
 app.include_router(market_history_router)
 app.include_router(watch_similarity_router)
+app.include_router(recommendations_router)
 
 
 # ==========================================
