@@ -72,7 +72,16 @@ def main():
         source_name = row["source_name"].strip()
         source_id = row["source_record_id"].strip()
 
-        key = (source_name, source_id, price_type)
+        observed_on = date.fromisoformat(
+            row["observed_on"].strip()
+        )
+
+        key = (
+            source_name,
+            source_id,
+            price_type,
+            observed_on,
+        )
 
         if key in seen:
             raise ValueError(
@@ -94,9 +103,7 @@ def main():
             ),
             source_name=source_name,
             source_record_id=source_id,
-            observed_on=date.fromisoformat(
-                row["observed_on"].strip()
-            ),
+            observed_on=observed_on,
             is_demo=args.demo,
         )
 
@@ -129,6 +136,8 @@ def main():
                     == record.source_record_id,
                     MarketPrice.price_type
                     == record.price_type,
+                    MarketPrice.observed_on
+                    == record.observed_on,
                 )
             )
 

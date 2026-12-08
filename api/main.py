@@ -13,6 +13,7 @@ from api.order_models import OrderRecord  # Register orders table
 from api.orders import router as orders_router
 from api.ai_explanation import router as ai_router
 from api.market_search import router as market_search_router
+from api.market_history import router as market_history_router
 from api.market_ai import router as market_ai_router
 from api.pricing import router as pricing_router
 from api.firebase_auth import require_firebase_user
@@ -305,3 +306,4 @@ app.include_router(pricing_router)
 app.include_router(ai_router)
 app.include_router(market_search_router)
 app.include_router(market_ai_router)
+app.include_router(market_history_router)

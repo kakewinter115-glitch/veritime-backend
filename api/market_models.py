@@ -31,6 +31,7 @@ class MarketPrice(Base):
             "source_name",
             "source_record_id",
             "price_type",
+            "observed_on",
             name="uq_market_price_source",
         ),
     )
