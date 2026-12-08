@@ -9,15 +9,20 @@ from sqlalchemy.orm import Session
 
 from api.database import Base, SessionLocal, engine, get_db
 from api.models import WatchRecord
-from api.order_models import OrderRecord  # Register orders table
+from api.order_models import OrderRecord
 from api.orders import router as orders_router
 from api.ai_explanation import router as ai_router
 from api.market_search import router as market_search_router
 from api.market_history import router as market_history_router
 from api.market_ai import router as market_ai_router
 from api.pricing import router as pricing_router
+from api.watch_similarity import router as watch_similarity_router
 from api.firebase_auth import require_firebase_user
 
+
+# ==========================================
+# 1. Request Models
+# ==========================================
 
 class WatchCreate(BaseModel):
     model_config = ConfigDict(
@@ -30,7 +35,6 @@ class WatchCreate(BaseModel):
     reference: str = Field(min_length=1, max_length=100)
     price_yen: int = Field(gt=0)
     condition: str = Field(min_length=1, max_length=64)
-
 
 
 class WatchUpdate(BaseModel):
@@ -63,6 +67,10 @@ class WatchResponse(WatchCreate):
     verification_status: str
     is_demo: bool
 
+
+# ==========================================
+# 2. Demo Data
+# ==========================================
 
 def seed_demo_watches():
     with SessionLocal() as db:
@@ -102,8 +110,13 @@ def seed_demo_watches():
                 is_demo=True,
             ),
         ])
+
         db.commit()
 
+
+# ==========================================
+# 3. Application Lifespan
+# ==========================================
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -112,13 +125,33 @@ async def lifespan(app: FastAPI):
     yield
 
 
+# ==========================================
+# 4. FastAPI Application
+# ==========================================
+
 app = FastAPI(
     title="VERITIME API",
     version="0.3.0",
     lifespan=lifespan,
 )
 
+
+# ==========================================
+# 5. Router Registration
+# ==========================================
+
 app.include_router(orders_router)
+app.include_router(pricing_router)
+app.include_router(ai_router)
+app.include_router(market_search_router)
+app.include_router(market_ai_router)
+app.include_router(market_history_router)
+app.include_router(watch_similarity_router)
+
+
+# ==========================================
+# 6. CORS
+# ==========================================
 
 app.add_middleware(
     CORSMiddleware,
@@ -126,6 +159,7 @@ app.add_middleware(
         "https://veritime-frontend.vercel.app",
         "http://localhost:5173",
         "http://localhost:5174",
+        "http://localhost:5175",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -133,10 +167,18 @@ app.add_middleware(
 )
 
 
+# ==========================================
+# 7. Health Check
+# ==========================================
+
 @app.get("/hello")
 def hello():
     return {"message": "Hello from VERITIME!"}
 
+
+# ==========================================
+# 8. Watch APIs
+# ==========================================
 
 @app.get(
     "/watches",
@@ -208,7 +250,6 @@ def create_watch(
     return watch
 
 
-
 @app.patch(
     "/watches/{watch_id}",
     response_model=WatchResponse,
@@ -239,6 +280,7 @@ def update_watch(
         )
         .limit(1)
     )
+
     if active_order is not None:
         raise HTTPException(
             status_code=409,
@@ -258,7 +300,6 @@ def update_watch(
     for field, value in updates.items():
         setattr(watch, field, value)
 
-    # 編集後は改めて審査する
     watch.verification_status = "未審査"
 
     db.commit()
@@ -290,6 +331,7 @@ def delete_watch(
         .where(OrderRecord.watch_id == watch_id)
         .limit(1)
     )
+
     if existing_order is not None:
         raise HTTPException(
             status_code=409,
@@ -300,10 +342,3 @@ def delete_watch(
     db.commit()
 
     return {"message": "出品を削除しました"}
-
-
-app.include_router(pricing_router)
-app.include_router(ai_router)
-app.include_router(market_search_router)
-app.include_router(market_ai_router)
-app.include_router(market_history_router)
