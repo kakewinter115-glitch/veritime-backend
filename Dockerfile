@@ -9,6 +9,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY api ./api
+COPY ml/inference.py ./ml/inference.py
+COPY ml/models/gmm_watch_similarity_model.joblib ./ml/models/gmm_watch_similarity_model.joblib
 
 RUN useradd --create-home appuser
 USER appuser
