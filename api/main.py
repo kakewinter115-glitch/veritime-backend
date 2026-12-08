@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from api.database import Base, SessionLocal, engine, get_db
 from api.models import WatchRecord
+from api.order_models import OrderRecord  # Register orders table
+from api.orders import router as orders_router
 from api.ai_explanation import router as ai_router
 from api.market_search import router as market_search_router
 from api.market_ai import router as market_ai_router
@@ -115,6 +117,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.include_router(orders_router)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -214,12 +218,30 @@ def update_watch(
     firebase_uid: str = Depends(require_firebase_user),
     db: Session = Depends(get_db),
 ):
-    watch = db.get(WatchRecord, watch_id)
+    watch = db.scalar(
+        select(WatchRecord)
+        .where(WatchRecord.id == watch_id)
+        .with_for_update()
+    )
 
     if watch is None or watch.seller_uid != firebase_uid:
         raise HTTPException(
             status_code=404,
             detail="編集できる出品が見つかりません",
+        )
+
+    active_order = db.scalar(
+        select(OrderRecord.id)
+        .where(
+            OrderRecord.watch_id == watch_id,
+            OrderRecord.status.in_(["pending", "accepted"]),
+        )
+        .limit(1)
+    )
+    if active_order is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="購入申し込みがある商品は編集できません",
         )
 
     updates = data.model_dump(exclude_unset=True)
@@ -250,12 +272,27 @@ def delete_watch(
     firebase_uid: str = Depends(require_firebase_user),
     db: Session = Depends(get_db),
 ):
-    watch = db.get(WatchRecord, watch_id)
+    watch = db.scalar(
+        select(WatchRecord)
+        .where(WatchRecord.id == watch_id)
+        .with_for_update()
+    )
 
     if watch is None or watch.seller_uid != firebase_uid:
         raise HTTPException(
             status_code=404,
             detail="削除できる出品が見つかりません",
+        )
+
+    existing_order = db.scalar(
+        select(OrderRecord.id)
+        .where(OrderRecord.watch_id == watch_id)
+        .limit(1)
+    )
+    if existing_order is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="注文履歴がある商品は削除できません",
         )
 
     db.delete(watch)
