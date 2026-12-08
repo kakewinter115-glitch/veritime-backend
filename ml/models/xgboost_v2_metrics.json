@@ -1,0 +1,17 @@
+{
+  "dataset_type": "synthetic",
+  "random_seed": 42,
+  "total_samples": 10000,
+  "train_samples": 8000,
+  "test_samples": 2000,
+  "baseline": {
+    "mae_yen": 113335.76,
+    "rmse_yen": 148175.18,
+    "r2": 0.891826
+  },
+  "xgboost": {
+    "mae_yen": 36531.62,
+    "rmse_yen": 49200.14,
+    "r2": 0.988074
+  }
+}

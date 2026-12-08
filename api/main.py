@@ -18,6 +18,7 @@ from api.market_ai import router as market_ai_router
 from api.pricing import router as pricing_router
 from api.watch_similarity import router as watch_similarity_router
 from api.watch_recommendations import router as recommendations_router
+from api.price_prediction import router as prediction_router
 from api.firebase_auth import require_firebase_user
 
 
@@ -165,6 +166,7 @@ app.include_router(market_ai_router)
 app.include_router(market_history_router)
 app.include_router(watch_similarity_router)
 app.include_router(recommendations_router)
+app.include_router(prediction_router)
 
 
 # ==========================================
