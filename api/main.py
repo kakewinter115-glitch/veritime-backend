@@ -1,14 +1,14 @@
 
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, File, Form, UploadFile, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.database import Base, SessionLocal, engine, get_db
-from api.models import WatchRecord
+from api.models import WatchRecord, WatchImageRecord
 from api.order_models import OrderRecord
 from api.orders import router as orders_router
 from api.ai_explanation import router as ai_router
@@ -84,6 +84,7 @@ class WatchResponse(WatchCreate):
     id: int
     verification_status: str
     is_demo: bool
+    image_url: str | None = None
 
 
 # ==========================================
@@ -225,6 +226,118 @@ def get_my_watches(
         .where(WatchRecord.seller_uid == firebase_uid)
         .order_by(WatchRecord.id.desc())
     ).all()
+
+
+
+MAX_WATCH_IMAGE_BYTES = 5 * 1024 * 1024
+
+
+def detect_watch_image_mime(content: bytes) -> str | None:
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if (
+        len(content) >= 12
+        and content[:4] == b"RIFF"
+        and content[8:12] == b"WEBP"
+    ):
+        return "image/webp"
+    return None
+
+
+@app.post(
+    "/watches/with-image",
+    response_model=WatchResponse,
+    status_code=201,
+)
+def create_watch_with_image(
+    data: str = Form(...),
+    image: UploadFile = File(...),
+    firebase_uid: str = Depends(require_firebase_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        watch_data = WatchCreate.model_validate_json(data)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="商品情報の入力内容を確認してください",
+        ) from exc
+
+    try:
+        image_bytes = image.file.read(MAX_WATCH_IMAGE_BYTES + 1)
+    finally:
+        image.file.close()
+
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="画像が空です")
+
+    if len(image_bytes) > MAX_WATCH_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="画像は5MB以下にしてください")
+
+    detected_mime = detect_watch_image_mime(image_bytes)
+
+    if detected_mime is None:
+        raise HTTPException(
+            status_code=415,
+            detail="JPEG・PNG・WebP形式の画像を選択してください",
+        )
+
+    if image.content_type not in (
+        None, "application/octet-stream", detected_mime
+    ):
+        raise HTTPException(status_code=415, detail="画像形式が一致しません")
+
+    watch = WatchRecord(
+        **watch_data.model_dump(),
+        seller_uid=firebase_uid,
+        verification_status="未審査",
+        is_demo=False,
+    )
+
+    try:
+        db.add(watch)
+        db.flush()
+
+        db.add(
+            WatchImageRecord(
+                watch_id=watch.id,
+                mime_type=detected_mime,
+                image_data=image_bytes,
+            )
+        )
+
+        watch.image_url = f"/watches/{watch.id}/image"
+
+        db.commit()
+        db.refresh(watch)
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return watch
+
+
+@app.get("/watches/{watch_id}/image")
+def get_watch_image(
+    watch_id: int,
+    db: Session = Depends(get_db),
+):
+    image = db.get(WatchImageRecord, watch_id)
+
+    if image is None:
+        raise HTTPException(
+            status_code=404,
+            detail="商品画像が見つかりません",
+        )
+
+    return Response(
+        content=image.image_data,
+        media_type=image.mime_type,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 @app.get(

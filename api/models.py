@@ -1,6 +1,7 @@
 
-from sqlalchemy import BigInteger, Boolean, Integer, String, Float
+from sqlalchemy import BigInteger, Boolean, Integer, String, Float, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.dialects.mysql import MEDIUMBLOB
 
 from api.database import Base
 
@@ -63,4 +64,28 @@ class WatchRecord(Base):
         Boolean,
         nullable=False,
         default=False,
+    )
+
+    image_url: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+
+
+class WatchImageRecord(Base):
+    __tablename__ = "watch_images"
+
+    watch_id: Mapped[int] = mapped_column(
+        ForeignKey("watches.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+
+    mime_type: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+    )
+
+    image_data: Mapped[bytes] = mapped_column(
+        MEDIUMBLOB,
+        nullable=False,
     )
